@@ -293,8 +293,17 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
 
     @Override
     public void recordStat(String playerName, StatSnapshot snapshot) throws IOException {
+        submitStat(playerName, snapshot);
+    }
+
+    @Override
+    public void recordStatAndAwaitCommit(String playerName, StatSnapshot snapshot) throws IOException {
+        await(submitStat(playerName, snapshot));
+    }
+
+    private WriteTask submitStat(String playerName, StatSnapshot snapshot) throws IOException {
         validatePlayerName(playerName);
-        submit(new StatEvent(playerName, Objects.requireNonNull(snapshot, "snapshot").copy()));
+        return submit(new StatEvent(playerName, Objects.requireNonNull(snapshot, "snapshot").copy()));
     }
 
     @Override
@@ -795,7 +804,7 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
         if (state == LifecycleState.NEW || state == LifecycleState.CLOSED) {
             return;
         }
-        submit(new FlushEvent());
+        await(submit(new FlushEvent()));
     }
 
     @Override
@@ -1233,7 +1242,7 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
         }
     }
 
-    private void submit(DatabaseEvent event) throws IOException {
+    private WriteTask submit(DatabaseEvent event) throws IOException {
         Objects.requireNonNull(event, "event");
         WriteTask task;
         IOException queueFailure = null;
@@ -1253,9 +1262,7 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
             throw queueFailure;
         }
         queueHighWaterMark.accumulateAndGet(queue.size(), Math::max);
-        if (event instanceof FlushEvent) {
-            await(task);
-        }
+        return task;
     }
 
     private void recordRejectedTask(WriteTask task, IOException error) {

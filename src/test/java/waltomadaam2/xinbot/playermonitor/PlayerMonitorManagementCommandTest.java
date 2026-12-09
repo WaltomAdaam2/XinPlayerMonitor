@@ -776,7 +776,7 @@ class PlayerMonitorManagementCommandTest {
         }
 
         @Override
-        public void recordStat(String playerName, StatSnapshot snapshot) {
+        public void recordStatAndAwaitCommit(String playerName, StatSnapshot snapshot) {
         }
 
         @Override

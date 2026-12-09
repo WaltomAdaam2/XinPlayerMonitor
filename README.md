@@ -227,6 +227,7 @@ SQLite schema v4 在 `players` 中分别保存服务器、离线、Mojang 和第
 
 - 所有正常写入通过有界队列交给单独的 SQLite writer；
 - writer 按批次事务提交；
+- Stat 扫描等待当前玩家的写入回执后计入成功或失败。其他事件的错误仍可通过 `flush()` 查询；
 - 队列满、writer 进入 FAILED 或排队被拒绝时，事件不会只写日志后消失，而会追加到 `failed-events.jsonl`；
 - writer 会对可恢复的 SQLite 连接错误执行 rollback、关闭旧连接、backoff 并重开连接；`CORRUPT`、`NOTADB`、`FULL` 才进入 terminal FAILED；
 - watchdog 会告警 writer 卡住、队列长期积压和 chat 队列拒绝；

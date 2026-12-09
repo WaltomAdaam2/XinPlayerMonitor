@@ -80,6 +80,10 @@ public final class PlayerMonitorService {
         store.recordStat(playerName, snapshot);
     }
 
+    void recordStatAndAwaitCommit(String playerName, StatSnapshot snapshot) throws IOException {
+        store.recordStatAndAwaitCommit(playerName, snapshot);
+    }
+
     StoredPlayerIdentity recordIdentityCheck(String playerName, IdentityResolution resolution, long checkedAt)
             throws IOException {
         return store.recordIdentityCheck(playerName, resolution, checkedAt);

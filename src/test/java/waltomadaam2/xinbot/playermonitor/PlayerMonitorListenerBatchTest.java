@@ -39,6 +39,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerMonitorListenerBatchTest {
@@ -180,7 +181,7 @@ class PlayerMonitorListenerBatchTest {
                         Thread.currentThread().interrupt();
                         throw new AssertionError(error);
                     }
-                });
+                }, null);
         context.listener.onServerChange(new ServerChangeEvent(Server.Game, Server.Login));
         CompletableFuture<Void> join = CompletableFuture.runAsync(() ->
                 context.listener.onPlayerJoin(new PlayerJoinEvent(profile("StaleJoin"))));
@@ -329,6 +330,49 @@ class PlayerMonitorListenerBatchTest {
     }
 
     @Test
+    void committedStatSucceedsDespiteEarlierUnrelatedWriteFailure() throws Exception {
+        TestContext context = context(System::currentTimeMillis, ignored -> {}, NOPLogger.NOP_LOGGER);
+        startManualStat(context, "Committed");
+        context.service.setStatWriteFailureForTesting("unrelated"::equals);
+        context.service.recordStat("Unrelated", new StatSnapshot());
+        receiveStat(context, "Committed");
+
+        waitUntil(() -> !persistedInfo(context.service).isEmpty());
+        assertEquals(List.of("Stat scan completed for Committed: total=1, succeeded=1, failed=0, skipped=0"),
+                persistedInfo(context.service));
+        assertThrows(IOException.class, context.service::flush);
+        assertTrue(context.service.latestStat("Committed").isPresent());
+        assertTrue(context.service.latestStat("Unrelated").isEmpty());
+    }
+
+    @Test
+    void failedStatStaysFailedWhenAnotherReadAcknowledgesTheWriterFailure() throws Exception {
+        TestContext context = context(System::currentTimeMillis, ignored -> {}, NOPLogger.NOP_LOGGER,
+                null, repository -> assertThrows(IOException.class, () -> repository.latestStat("RolledBack")));
+        startManualStat(context, "RolledBack");
+        context.service.setStatWriteFailureForTesting("rolledback"::equals);
+        receiveStat(context, "RolledBack");
+
+        waitUntil(() -> !persistedInfo(context.service).isEmpty());
+        assertTrue(context.service.latestStat("RolledBack").isEmpty());
+        assertEquals(List.of("Stat scan completed for RolledBack: total=1, succeeded=0, failed=1, skipped=0"),
+                persistedInfo(context.service));
+    }
+
+    private static void startManualStat(TestContext context, String name) throws Exception {
+        context.listener.setGameActiveForTesting(true);
+        GameProfile player = profile(name);
+        Bot.INSTANCE.players.put(player.getId(), player);
+        assertEquals(1, context.listener.scanAllOnlinePlayers());
+        waitUntil(() -> context.listener.isPendingStatDispatchForTesting(name));
+        context.listener.onSendCommand(new SendCommandEvent("stat " + name));
+    }
+
+    private static void receiveStat(TestContext context, String name) {
+        context.listener.onSystemChat(new SystemChatMessageEvent(Component.text(statText(name)), false));
+    }
+
+    @Test
     void cooldownExpiryRescansOnlinePlayerButZeroCooldownDoesNotLoop() throws Exception {
         AtomicLong now = new AtomicLong(3_601_000L);
         CountDownLatch sent = new CountDownLatch(1);
@@ -389,11 +433,12 @@ class PlayerMonitorListenerBatchTest {
 
     private TestContext context(java.util.function.LongSupplier clock, Consumer<String> sender, Logger logger)
             throws Exception {
-        return context(clock, sender, logger, null);
+        return context(clock, sender, logger, null, null);
     }
 
     private TestContext context(java.util.function.LongSupplier clock, Consumer<String> sender, Logger logger,
-                                Consumer<String> beforeLatestStat) throws Exception {
+                                Consumer<String> beforeLatestStat, Consumer<PlayerRepository> afterStatWrite)
+            throws Exception {
         Path directory = temporaryDirectory.resolve("context-" + services.size());
         MonitorSettingsStore settings = new MonitorSettingsStore(directory);
         settings.initialize();
@@ -403,16 +448,20 @@ class PlayerMonitorListenerBatchTest {
         settings.setUuidRecordEnable(false);
         PlayerRepository repository = new SQLitePlayerRecordStore(directory, settings.database());
         PlayerRepository source = repository;
-        if (beforeLatestStat != null) {
+        if (beforeLatestStat != null || afterStatWrite != null) {
             repository = (PlayerRepository) Proxy.newProxyInstance(PlayerRepository.class.getClassLoader(),
                     new Class<?>[]{PlayerRepository.class}, (proxy, method, arguments) -> {
-                        if (method.getName().equals("latestStat")) {
+                        if (beforeLatestStat != null && method.getName().equals("latestStat")) {
                             beforeLatestStat.accept((String) arguments[0]);
                         }
                         try {
                             return method.invoke(source, arguments);
                         } catch (InvocationTargetException error) {
                             throw error.getCause();
+                        } finally {
+                            if (afterStatWrite != null && method.getName().startsWith("recordStat")) {
+                                afterStatWrite.accept(source);
+                            }
                         }
                     });
         }

@@ -46,7 +46,12 @@ interface PlayerRepository extends AutoCloseable {
 
     void recordChat(String playerName, String message, long now) throws IOException;
 
-    void recordStat(String playerName, StatSnapshot snapshot) throws IOException;
+    default void recordStat(String playerName, StatSnapshot snapshot) throws IOException {
+        recordStatAndAwaitCommit(playerName, snapshot);
+    }
+
+    /** Waits for the commit of this snapshot only. */
+    void recordStatAndAwaitCommit(String playerName, StatSnapshot snapshot) throws IOException;
 
     default StoredPlayerIdentity recordIdentityCheck(String playerName, IdentityResolution resolution,
                                                long checkedAt) throws IOException {

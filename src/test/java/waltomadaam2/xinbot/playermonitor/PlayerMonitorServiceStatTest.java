@@ -5,13 +5,22 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import waltomadaam2.xinbot.playermonitor.model.StatSnapshot;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerMonitorServiceStatTest {
@@ -40,6 +49,61 @@ class PlayerMonitorServiceStatTest {
         assertTrue(Files.exists(directory.resolve("xinpm.db")));
         assertFalse(Files.exists(directory.resolve("players")), "runtime stat writes must use SQLite only");
         assertEquals(2, service.findRecord("WaltomAdaam").orElseThrow().statSnapshots.get(0).deathCount);
+    }
+
+    @Test
+    void scanCommitWaitTimesOutWhileTheWriterIsBlocked() throws Exception {
+        MonitorSettings.Database settings = new MonitorSettings.Database();
+        settings.shutdownFlushTimeoutMs = 1_000;
+        SQLitePlayerRecordStore store = new SQLitePlayerRecordStore(temporaryDirectory, settings);
+        PlayerMonitorService service = new PlayerMonitorService(store);
+        services.add(service);
+        service.initialize();
+        CountDownLatch releaseWriter = new CountDownLatch(1);
+        store.setStatWriteFailureForTesting(name -> {
+            try {
+                releaseWriter.await(5, TimeUnit.SECONDS);
+                return false;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                return true;
+            }
+        });
+        try {
+            IOException timeout = assertThrows(IOException.class,
+                    () -> service.recordStatAndAwaitCommit("Blocked", new StatSnapshot()));
+            assertInstanceOf(TimeoutException.class, timeout.getCause());
+
+            Thread.currentThread().interrupt();
+            IOException interrupted = assertThrows(IOException.class,
+                    () -> service.recordStatAndAwaitCommit("Interrupted", new StatSnapshot()));
+            assertInstanceOf(InterruptedException.class, interrupted.getCause());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+            releaseWriter.countDown();
+        }
+    }
+
+    @Test
+    void scanCommitsOneSnapshotPromptlyWithLongFlushInterval() throws Exception {
+        MonitorSettings.Database settings = new MonitorSettings.Database();
+        settings.flushIntervalMs = MonitorSettingsStore.MAX_DATABASE_FLUSH_INTERVAL_MILLIS;
+        settings.shutdownFlushTimeoutMs = 2_000;
+        SQLitePlayerRecordStore store = new SQLitePlayerRecordStore(temporaryDirectory, settings);
+        PlayerMonitorService service = new PlayerMonitorService(store);
+        services.add(service);
+        service.initialize();
+        StatSnapshot snapshot = new StatSnapshot();
+        snapshot.capturedAt = 123L;
+
+        assertTimeout(Duration.ofSeconds(3), () -> service.recordStatAndAwaitCommit("Prompt", snapshot));
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + service.databasePath());
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT timestamp FROM stat_snapshots")) {
+            assertTrue(rows.next());
+            assertEquals(123L, rows.getLong(1));
+        }
     }
 
     @Test

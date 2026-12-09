@@ -566,8 +566,7 @@ final class PlayerMonitorListener implements Listener {
 
     private void persistCapturedStat(StatResponseCollector.CapturedStat captured, long token) {
         try {
-            service.recordStat(captured.playerName(), captured.snapshot());
-            service.flush();
+            service.recordStatAndAwaitCommit(captured.playerName(), captured.snapshot());
             terminalStatTarget(captured.playerName(), token, StatOutcome.SUCCESS);
             scheduleNextStatCheck(captured.playerName(), captured.snapshot().capturedAt);
         } catch (IOException error) {
