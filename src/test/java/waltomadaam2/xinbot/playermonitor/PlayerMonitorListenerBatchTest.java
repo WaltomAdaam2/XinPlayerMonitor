@@ -8,12 +8,15 @@ import org.geysermc.mcprotocollib.auth.GameProfile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.helpers.NOPLogger;
 import xin.bbtt.mcbot.Bot;
 import xin.bbtt.mcbot.Server;
 import xin.bbtt.mcbot.events.DisconnectEvent;
 import xin.bbtt.mcbot.events.PlayerJoinEvent;
+import xin.bbtt.mcbot.events.PlayerLeaveEvent;
 import xin.bbtt.mcbot.events.SendCommandEvent;
 import xin.bbtt.mcbot.events.ServerChangeEvent;
 import xin.bbtt.mcbot.events.SystemChatMessageEvent;
@@ -357,6 +360,90 @@ class PlayerMonitorListenerBatchTest {
         assertTrue(context.service.latestStat("RolledBack").isEmpty());
         assertEquals(List.of("Stat scan completed for RolledBack: total=1, succeeded=0, failed=1, skipped=0"),
                 persistedInfo(context.service));
+    }
+
+    @Test
+    void leavingBeforeCaptureStillSkipsTheStat() throws Exception {
+        TestContext context = context(System::currentTimeMillis, ignored -> {}, NOPLogger.NOP_LOGGER);
+        startManualStat(context, "Unanswered");
+        GameProfile player = profile("Unanswered");
+        Bot.INSTANCE.players.remove(player.getId());
+        context.listener.onPlayerLeave(new PlayerLeaveEvent(player));
+        receiveStat(context, "Unanswered");
+        assertEquals(List.of("Stat scan completed for Unanswered: total=1, succeeded=0, failed=0, skipped=1"),
+                persistedInfo(context.service));
+        assertTrue(context.service.latestStat("Unanswered").isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void capturedStatCountsTheWriteResultAfterThePlayerLeaves(boolean failWrite) throws Exception {
+        TestContext context = context(System::currentTimeMillis, ignored -> {}, NOPLogger.NOP_LOGGER);
+        CountDownLatch release = holdCapturedWrite(context, "Leaving", failWrite);
+        try {
+            GameProfile player = profile("Leaving");
+            Bot.INSTANCE.players.remove(player.getId());
+            context.listener.onPlayerLeave(new PlayerLeaveEvent(player));
+            assertTrue(persistedInfo(context.service).isEmpty(), "the write is still pending");
+        } finally {
+            release.countDown();
+        }
+        waitUntil(() -> !persistedInfo(context.service).isEmpty());
+        String counts = failWrite ? "succeeded=0, failed=1" : "succeeded=1, failed=0";
+        assertEquals(List.of("Stat scan completed for Leaving: total=1, " + counts + ", skipped=0"),
+                persistedInfo(context.service));
+        if (failWrite) {
+            assertThrows(IOException.class, context.service::flush);
+        }
+        assertEquals(!failWrite, context.service.latestStat("Leaving").isPresent());
+        assertEquals(0, context.listener.scheduledStatCheckCountForTesting());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancelledBatchSuppressesCompletionOfItsCapturedWrite(boolean shutdown) throws Exception {
+        LoggerCapture capture = loggerCapture("cancel-captured");
+        TestContext context = context(System::currentTimeMillis, ignored -> {}, capture.logger);
+        CountDownLatch release = holdCapturedWrite(context, "Cancelled", false);
+        CompletableFuture<Void> closing = CompletableFuture.completedFuture(null);
+        try {
+            if (shutdown) {
+                closing = CompletableFuture.runAsync(context.listener::close);
+            } else {
+                context.listener.onDisconnect(new DisconnectEvent(Component.text("network")));
+            }
+            waitUntil(() -> context.listener.activeStatBatchTotalForTesting() == 0);
+        } finally {
+            release.countDown();
+        }
+        closing.get(5, TimeUnit.SECONDS);
+        if (!shutdown) {
+            context.listener.close();
+        }
+        listeners.remove(context.listener);
+        assertTrue(context.service.latestStat("Cancelled").isPresent());
+        assertTrue(completionMessages(capture).isEmpty());
+        assertTrue(persistedInfo(context.service).stream().noneMatch(line -> line.startsWith("Stat scan completed")));
+    }
+
+    private static CountDownLatch holdCapturedWrite(TestContext context, String name, boolean failWrite)
+            throws Exception {
+        startManualStat(context, name);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        context.service.setStatWriteFailureForTesting(ignored -> {
+            started.countDown();
+            try {
+                assertTrue(release.await(8, TimeUnit.SECONDS), "timed out waiting to release Stat write");
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(error);
+            }
+            return failWrite;
+        });
+        receiveStat(context, name);
+        assertTrue(started.await(3, TimeUnit.SECONDS));
+        return release;
     }
 
     private static void startManualStat(TestContext context, String name) throws Exception {

@@ -424,15 +424,21 @@ final class PlayerMonitorListener implements Listener {
             return;
         }
         String playerName = nameOf(event.getPlayerProfile());
+        String normalized = normalize(playerName);
         cancelUuidCheck(playerName);
-        onlineServerUuids.remove(normalize(playerName));
-        cancelStatCheck(playerName);
-        statResponses.cancel(playerName);
-        statAttempts.remove(normalize(playerName));
-        pendingStatDispatches.remove(normalize(playerName));
-        terminalStatTarget(playerName, StatOutcome.OFFLINE);
-        if (onlinePlayers.remove(normalize(playerName)) == null) {
-            return;
+        onlineServerUuids.remove(normalized);
+        synchronized (statBatchLock) {
+            cancelStatCheckLocked(normalized);
+            statResponses.cancel(playerName);
+            statAttempts.remove(normalized);
+            pendingStatDispatches.remove(normalized);
+            StatTarget target = currentStatTarget(normalized);
+            if (target != null && !target.responseCaptured) {
+                terminalStatTarget(playerName, target.token, StatOutcome.OFFLINE);
+            }
+            if (onlinePlayers.remove(normalized) == null) {
+                return;
+            }
         }
         try {
             service.recordLogout(playerName, System.currentTimeMillis());
@@ -567,8 +573,12 @@ final class PlayerMonitorListener implements Listener {
     private void persistCapturedStat(StatResponseCollector.CapturedStat captured, long token) {
         try {
             service.recordStatAndAwaitCommit(captured.playerName(), captured.snapshot());
-            terminalStatTarget(captured.playerName(), token, StatOutcome.SUCCESS);
-            scheduleNextStatCheck(captured.playerName(), captured.snapshot().capturedAt);
+            synchronized (statBatchLock) {
+                if (terminalStatTarget(captured.playerName(), token, StatOutcome.SUCCESS)
+                        && onlinePlayers.containsKey(normalize(captured.playerName()))) {
+                    scheduleNextStatCheck(captured.playerName(), captured.snapshot().capturedAt);
+                }
+            }
         } catch (IOException error) {
             log.warn("failed to record stat for " + captured.playerName() + ": " + error.getMessage());
             terminalStatTarget(captured.playerName(), token, StatOutcome.RETRIES_EXHAUSTED);
@@ -1823,19 +1833,20 @@ final class PlayerMonitorListener implements Listener {
         terminalStatTarget(playerName, currentStatToken(playerName), outcome);
     }
 
-    private void terminalStatTarget(String playerName, long token, StatOutcome outcome) {
+    private boolean terminalStatTarget(String playerName, long token, StatOutcome outcome) {
         String normalized = normalize(playerName);
         synchronized (statBatchLock) {
             StatBatch batch = activeStatBatch;
-            if (batch == null) {
-                return;
+            if (closed || batch == null || batch.gameGeneration != gameGeneration.get()) {
+                return false;
             }
             StatTarget target = batch.targets.get(normalized);
             if (target == null || target.token != token || target.terminal) {
-                return;
+                return false;
             }
             terminalStatTargetLocked(target, outcome);
             completeBatchIfDoneLocked(batch);
+            return true;
         }
     }
 
