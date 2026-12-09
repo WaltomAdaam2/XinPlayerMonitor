@@ -58,6 +58,8 @@ playermonitor scan stat
 playermonitor scan uuid
 ```
 
+在 `xpm scan ` 或 `playermonitor scan ` 后按 Tab 可补全 `stat` 和 `uuid`。输入 `s` 或 `u` 可缩小候选范围。
+
 手动扫描只会在机器人处于 `Game` 状态时执行。它不受 `stat-enabled` 和自动扫描冷却限制影响；已有批次运行时会合并、去重并提高尚未完成目标的优先级。
 
 ### 数据库健康状态

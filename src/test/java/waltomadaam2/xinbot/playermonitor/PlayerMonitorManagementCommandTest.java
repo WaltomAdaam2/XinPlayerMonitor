@@ -13,6 +13,8 @@ import waltomadaam2.xinbot.playermonitor.model.LoginSession;
 import waltomadaam2.xinbot.playermonitor.model.PlayerPermissions;
 import waltomadaam2.xinbot.playermonitor.model.PlayerRecord;
 import waltomadaam2.xinbot.playermonitor.model.StatSnapshot;
+import xin.bbtt.mcbot.command.Command;
+import xin.bbtt.mcbot.command.CommandManager;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -302,10 +304,22 @@ class PlayerMonitorManagementCommandTest {
                 command.onTabComplete(null, "playermonitor", new String[]{"backup", ""}));
         assertEquals(List.of("full"),
                 command.onTabComplete(null, "playermonitor", new String[]{"status", ""}));
-        assertEquals(List.of("stat", "uuid"),
-                command.onTabComplete(null, "playermonitor", new String[]{"scan"}));
         assertEquals(List.of(),
                 command.onTabComplete(null, "playermonitor", new String[]{"backup", "now", ""}));
+    }
+
+    @Test
+    void commandManagerCompletesScanActions() {
+        CommandManager manager = new CommandManager();
+        manager.registerCommand(new Command("playermonitor", new String[]{"xpm"}, "", ""),
+                new PlayerMonitorManagementCommand(null, null, null, NOPLogger.NOP_LOGGER), new XinPlayerMonitor());
+
+        assertEquals(List.of("stat", "uuid"), manager.callComplete("xpm scan"));
+        assertEquals(List.of("stat", "uuid"), manager.callComplete("xpm scan "));
+        assertEquals(List.of("stat"), manager.callComplete("xpm scan s"));
+        assertEquals(List.of("uuid"), manager.callComplete("xpm scan u"));
+        assertEquals(List.of(), manager.callComplete("xpm scan x"));
+        assertEquals(List.of(), manager.callComplete("xpm scan stat "));
     }
 
     @Test

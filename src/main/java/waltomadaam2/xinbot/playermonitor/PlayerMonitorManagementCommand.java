@@ -163,7 +163,11 @@ final class PlayerMonitorManagementCommand extends TabExecutor {
             return List.of();
         }
         if ("scan".equalsIgnoreCase(args[0])) {
-            return args.length == 1 ? List.of("stat", "uuid") : List.of();
+            List<String> actions = List.of("stat", "uuid");
+            if (args.length == 1) {
+                return actions;
+            }
+            return args.length == 2 ? matching(args[1], actions) : List.of();
         }
         if ("status".equalsIgnoreCase(args[0]) && args.length == 2) {
             return matching(args[1], List.of("full"));
