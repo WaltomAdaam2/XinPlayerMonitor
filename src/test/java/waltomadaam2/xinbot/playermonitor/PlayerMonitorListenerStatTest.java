@@ -95,7 +95,7 @@ class PlayerMonitorListenerStatTest {
         assertEquals(1, listener.statAttemptsForTesting("Alice"));
 
         String statText = String.join("\n",
-                "§b玩家名称: Alice",
+                "§x§8§7§d§7§a§f玩家名称: Alice",
                 "§b加入游戏: 1 次",
                 "§b死亡计数: 2 次",
                 "§b击杀计数: 3 人",
