@@ -198,7 +198,7 @@ playermonitor/
 - `xinpm-auto-backup-*.db`：自动或手动创建的数据库备份；
 - `migration-reports/`：旧数据迁移报告；
 - `legacy-json-backup/`：迁移成功后归档的旧 `players/` 目录；
-- `log/`：按日期生成的插件警告和错误日志。
+- `log/`：按日期保存插件警告、错误，以及每个已完成扫描批次的一条 `Stat scan completed` 或 `UUID record completed` 汇总。单人批次带玩家名，多人批次只写一条总计，包含 `total`、`succeeded`、`failed` 和 `skipped`。
 
 不要在插件运行时删除、移动或替换 `xinpm.db`、`xinpm.db-wal` 或 `xinpm.db-shm`。
 

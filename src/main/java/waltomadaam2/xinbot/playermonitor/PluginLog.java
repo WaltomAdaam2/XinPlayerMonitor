@@ -21,12 +21,12 @@ final class PluginLog {
         this.directory = directory;
     }
 
-    /**
-     * INFO messages are intentionally not persisted. XinPM's file log is reserved for WARN and ERROR
-     * so normal player activity cannot grow the log indefinitely.
-     */
     void info(String message) {
-        // Deliberately ignored. Keep the method so existing informational call sites remain harmless.
+        // Routine activity is omitted from the file log.
+    }
+
+    synchronized void scanSummary(String message) {
+        write("INFO", message);
     }
 
     synchronized void warn(String message) {

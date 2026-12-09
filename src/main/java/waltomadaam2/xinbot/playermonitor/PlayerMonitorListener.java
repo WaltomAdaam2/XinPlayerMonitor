@@ -1548,15 +1548,9 @@ final class PlayerMonitorListener implements Listener {
         if (batch.manual) {
             manualUuidScanActive = false;
         }
-        if (batch.targets.size() == 1) {
-            String playerName = batch.targets.values().iterator().next().playerName;
-            logger.info(YELLOW + "UUID record completed for " + PLAYER_LOG_COLOR + "{}" + RESET + YELLOW
-                            + ": total=1, succeeded={}, failed={}, skipped={}" + RESET,
-                    playerName, batch.succeeded, batch.failed, batch.skipped);
-        } else {
-            logger.info(YELLOW + "UUID record completed: total={}, succeeded={}, failed={}, skipped={}" + RESET,
-                    batch.targets.size(), batch.succeeded, batch.failed, batch.skipped);
-        }
+        String playerName = batch.targets.size() == 1 ? batch.targets.values().iterator().next().playerName : null;
+        logScanCompletion("UUID record completed", playerName, batch.targets.size(), batch.succeeded,
+                batch.failed, batch.skipped);
     }
 
     private void syncMonitorRosterFromBot() {
@@ -1874,14 +1868,20 @@ final class PlayerMonitorListener implements Listener {
         batch.completionEmitted = true;
         activeStatBatch = null;
         settings.endStatOperation();
-        if (batch.targets.size() == 1) {
-            String playerName = batch.targets.values().iterator().next().playerName;
-            logger.info(YELLOW + "Stat scan completed for " + PLAYER_LOG_COLOR + "{}" + RESET + YELLOW
-                            + ": total=1, succeeded={}, failed={}, skipped={}" + RESET,
-                    playerName, batch.succeeded, batch.failed, batch.skipped);
+        String playerName = batch.targets.size() == 1 ? batch.targets.values().iterator().next().playerName : null;
+        logScanCompletion("Stat scan completed", playerName, batch.targets.size(), batch.succeeded,
+                batch.failed, batch.skipped);
+    }
+
+    private void logScanCompletion(String label, String playerName, int total, int succeeded, int failed, int skipped) {
+        String counts = ": total=" + total + ", succeeded=" + succeeded + ", failed=" + failed + ", skipped=" + skipped;
+        if (playerName == null) {
+            log.scanSummary(label + counts);
+            logger.info(YELLOW + label + counts + RESET);
         } else {
-            logger.info(YELLOW + "Stat scan completed: total={}, succeeded={}, failed={}, skipped={}" + RESET,
-                    batch.targets.size(), batch.succeeded, batch.failed, batch.skipped);
+            String prefix = label + " for ";
+            log.scanSummary(prefix + playerName + counts);
+            logger.info(YELLOW + prefix + PLAYER_LOG_COLOR + "{}" + RESET + YELLOW + counts + RESET, playerName);
         }
     }
 

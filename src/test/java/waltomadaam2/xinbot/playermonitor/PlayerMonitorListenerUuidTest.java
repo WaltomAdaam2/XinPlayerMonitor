@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static waltomadaam2.xinbot.playermonitor.PlayerMonitorListenerBatchTest.persistedInfo;
 
 class PlayerMonitorListenerUuidTest {
     @TempDir
@@ -112,6 +113,8 @@ class PlayerMonitorListenerUuidTest {
                         + "\u001B[0m\u001B[93m: total=1, succeeded=0, failed=1, skipped=0\u001B[0m"),
                 capture.appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                         .filter(message -> message.contains("UUID record completed")).toList());
+        assertEquals(List.of("UUID record completed for ManualRetryLimit: total=1, succeeded=0, failed=1, skipped=0"),
+                persistedInfo(context.service));
         assertEquals(1, context.listener.scanAllOnlineUuidPlayers());
         waitUntil(() -> context.resolver.calls.get() == 4
                 && !context.listener.manualUuidScanActiveForTesting());
@@ -326,6 +329,8 @@ class PlayerMonitorListenerUuidTest {
         assertEquals(profile.getId().toString(), unchanged.serverUuid());
         assertEquals(1_000L, unchanged.uuidFirstRecordedAt());
         assertEquals(2_000L, unchanged.uuidLastCheckedAt());
+        String summary = "UUID record completed for Recorded: total=1, succeeded=1, failed=0, skipped=0";
+        assertEquals(List.of(summary, summary), persistedInfo(context.service));
     }
 
     @Test
@@ -356,6 +361,8 @@ class PlayerMonitorListenerUuidTest {
         assertEquals(List.of("\u001B[93mUUID record completed: total=2, succeeded=2, failed=0, skipped=0\u001B[0m"),
                 capture.appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                         .filter(message -> message.contains("UUID record completed")).toList());
+        assertEquals(List.of("UUID record completed: total=2, succeeded=2, failed=0, skipped=0"),
+                persistedInfo(context.service));
         PlayerMonitorListener.UuidScanStatus complete = context.listener.uuidScanStatus();
         assertEquals(0, complete.activeCycles());
         assertFalse(complete.waitingResponse());

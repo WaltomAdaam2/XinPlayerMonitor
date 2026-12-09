@@ -19,7 +19,9 @@ import xin.bbtt.mcbot.events.ServerChangeEvent;
 import xin.bbtt.mcbot.events.SystemChatMessageEvent;
 import waltomadaam2.xinbot.playermonitor.model.StatSnapshot;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -280,19 +282,25 @@ class PlayerMonitorListenerBatchTest {
     void automaticCooldownSkipIsCountedWithoutSending() throws Exception {
         AtomicLong now = new AtomicLong(TimeUnit.DAYS.toMillis(3));
         AtomicInteger sends = new AtomicInteger();
-        TestContext context = context(now::get, ignored -> sends.incrementAndGet(), NOPLogger.NOP_LOGGER);
+        LoggerCapture capture = loggerCapture("stat-cooldown-skip");
+        TestContext context = context(now::get, ignored -> sends.incrementAndGet(), capture.logger);
         context.settings.setStatCooldownHours(24);
         context.listener.setGameActiveForTesting(true);
-        GameProfile profile = profile("CooldownSkip");
-        recordStat(context.service, profile.getName(), now.get());
-        context.listener.markOnlineForTesting(profile);
+        List<GameProfile> profiles = List.of(profile("CooldownSkip"), profile("AlsoCoolingDown"));
+        for (GameProfile profile : profiles) {
+            recordStat(context.service, profile.getName(), now.get());
+            context.listener.markOnlineForTesting(profile);
+        }
 
         PlayerMonitorListener.StatScanResult result =
-                context.listener.queueStatScanForTesting(List.of(profile), true);
+                context.listener.queueStatScanForTesting(profiles, true);
 
         assertEquals(0, result.queued());
-        assertEquals(1, result.cooldownSkipped());
+        assertEquals(2, result.cooldownSkipped());
         assertEquals(0, sends.get());
+        String summary = "Stat scan completed: total=2, succeeded=0, failed=0, skipped=2";
+        assertEquals(List.of(summary), persistedInfo(context.service));
+        assertEquals(List.of("\u001B[93m" + summary + "\u001B[0m"), completionMessages(capture));
     }
 
     @Test
@@ -302,8 +310,8 @@ class PlayerMonitorListenerBatchTest {
         TestContext context = context(System::currentTimeMillis, ignored -> sent.countDown(), capture.logger);
         context.listener.setGameActiveForTesting(true);
         GameProfile profile = profile("Complete");
-        context.listener.markOnlineForTesting(profile);
-        context.listener.queueStatScanForTesting(List.of(profile), false);
+        Bot.INSTANCE.players.put(profile.getId(), profile);
+        assertEquals(1, context.listener.scanAllOnlinePlayers());
         assertTrue(sent.await(2, TimeUnit.SECONDS));
         context.listener.onSendCommand(new SendCommandEvent("stat Complete"));
         assertTrue(capture.appender.list.stream().map(ILoggingEvent::getFormattedMessage)
@@ -316,6 +324,8 @@ class PlayerMonitorListenerBatchTest {
 
         assertEquals(List.of("\u001B[93mStat scan completed for \u001B[38;5;215mComplete\u001B[0m\u001B[93m: total=1, succeeded=1, failed=0, skipped=0\u001B[0m"),
                 completionMessages(capture));
+        assertEquals(List.of("Stat scan completed for Complete: total=1, succeeded=1, failed=0, skipped=0"),
+                persistedInfo(context.service));
     }
 
     @Test
@@ -429,6 +439,21 @@ class PlayerMonitorListenerBatchTest {
         ch.qos.logback.classic.Logger logger = context.getLogger(name);
         logger.addAppender(appender);
         return new LoggerCapture(logger, appender);
+    }
+
+    static List<String> persistedInfo(PlayerMonitorService service) throws IOException {
+        List<String> messages = new ArrayList<>();
+        try (var files = Files.list(service.databasePath().resolveSibling("log"))) {
+            for (Path file : files.sorted().toList()) {
+                for (String line : Files.readAllLines(file)) {
+                    String[] parts = line.split(" ", 3);
+                    if (parts.length == 3 && parts[1].equals("[INFO]")) {
+                        messages.add(parts[2]);
+                    }
+                }
+            }
+        }
+        return messages;
     }
 
     private static List<String> completionMessages(LoggerCapture capture) {
