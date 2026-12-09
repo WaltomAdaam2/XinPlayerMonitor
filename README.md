@@ -69,7 +69,7 @@ playermonitor status full
 
 普通 `status` 使用较精简的中文状态输出，`status full` 显示完整诊断字段。输出包括：
 
-- Game Active、Reconnect Pending、Roster Reconciling、Reconnect Generation 和最近断线时间；
+- Game Active、Reconnect Pending、Roster Reconciling、Reconnect Generation 和最近断线时间。插件重连或重启时，从保留的每日日志恢复最近一次断线的原始时间，按配置的时区显示。启动时恢复旧会话不会覆盖断线时间；
 - Bot roster 与 PlayerMonitor roster 数量及漂移；
 - Chat pipeline 计数，包括 system received、public parsed、monitor accepted、db committed、db failed、parse failed；
 - Stat 扫描状态、在线人数、排队数、待发送数和活动周期数；

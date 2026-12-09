@@ -159,6 +159,7 @@ final class PlayerMonitorListener implements Listener {
                           Consumer<String> statCommandSender) {
         this.service = service;
         this.log = log;
+        this.disconnectAt = log.latestDisconnectAt();
         this.logger = logger;
         this.settings = settings;
         this.identityResolver = identityResolver;
@@ -288,7 +289,6 @@ final class PlayerMonitorListener implements Listener {
         if (closed || !beginReconnectWindow(System.currentTimeMillis())) {
             return;
         }
-        log.warn("connection lost; waiting for Game roster reconciliation");
         logger.info("Connection lost; waiting for Game roster reconciliation.");
     }
 
@@ -738,6 +738,7 @@ final class PlayerMonitorListener implements Listener {
             }
             long generation = ++reconnectGeneration;
             disconnectAt = now;
+            log.disconnected(now);
             disconnectedPlayers.clear();
             disconnectedPlayers.addAll(onlinePlayers.values());
             reconnectPending = true;

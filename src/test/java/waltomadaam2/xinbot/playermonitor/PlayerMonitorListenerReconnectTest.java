@@ -63,6 +63,28 @@ class PlayerMonitorListenerReconnectTest {
     }
 
     @Test
+    void statusRemembersTheDisconnectAfterTheListenerIsRecreated() throws Exception {
+        listener.onServerChange(new ServerChangeEvent(Server.Game, Server.Login));
+        listener.onDisconnect(new DisconnectEvent(Component.text("server restart")));
+        long disconnected = listener.statScanStatus().lastDisconnectAt();
+        assertTrue(disconnected > 0);
+        listener.close();
+        listener = new PlayerMonitorListener(service,
+                new PluginLog(temporaryDirectory.resolve("playermonitor/log")), NOPLogger.NOP_LOGGER, settings);
+        listener.onServerChange(new ServerChangeEvent(Server.Game, Server.Login));
+        assertEquals(disconnected, listener.statScanStatus().lastDisconnectAt());
+        var logger = new ch.qos.logback.classic.LoggerContext().getLogger("reconnected-status");
+        var output = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        output.start();
+        logger.addAppender(output);
+        new PlayerMonitorManagementCommand(service, settings, listener, logger)
+                .onCommand(null, "xpm", new String[]{"status"});
+        assertTrue(output.list.stream().anyMatch(line -> line.getFormattedMessage().contains("最近断线")
+                && !line.getFormattedMessage().contains("最近断线: 无")
+                && line.getFormattedMessage().matches("(?s).*最近断线[^\\n]*[0-9]{4}-[0-9]{2}-[0-9]{2}.*")));
+    }
+
+    @Test
     void keepsExistingSessionsAndReconcilesMissingAndNewPlayers() throws Exception {
         GameProfile existing = profile("Existing");
         GameProfile leaving = profile("Leaving");
