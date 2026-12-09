@@ -204,7 +204,7 @@ final class SQLiteLegacyMigrator {
     private PlayerProfile readProfile(Path file, String fallbackName, Report report) throws IOException {
         if (!Files.exists(file)) {
             report.warning("Missing profile.json for " + fallbackName + "; using directory name");
-            return new PlayerProfile(fallbackName, System.currentTimeMillis());
+            return new PlayerProfile(fallbackName, 0L);
         }
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             PlayerProfile profile = gson.fromJson(reader, PlayerProfile.class);

@@ -328,6 +328,8 @@ playermonitor/players/<玩家名>/stats.jsonl
 6. 写入 `migration-reports/`；
 7. 全部成功后将旧 `players/` 移到 `legacy-json-backup/`。
 
+缺少 `profile.json` 时，新执行的迁移会从旧会话、聊天和 Stat 记录推算首次及末次出现时间。没有任何历史时间时才采用迁移时间。
+
 默认使用严格迁移模式。`database.allowPartialLegacyMigration=true` 可允许跳过损坏的 JSONL 行，但仅应在完整备份原始数据后使用。
 
 ## 高级数据库配置

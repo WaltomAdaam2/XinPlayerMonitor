@@ -199,6 +199,23 @@ class SQLitePlayerRecordStoreTest {
     }
 
     @Test
+    void migratesSeenTimesFromLegacySessionWhenProfileIsMissing() throws Exception {
+        Path directory = temporaryDirectory.resolve("playermonitor");
+        Path player = Files.createDirectories(directory.resolve("players/Steve"));
+        Files.writeString(player.resolve("sessions.jsonl"), """
+                {"loginAt":1000,"logoutAt":2000}
+                """);
+
+        for (int startup = 0; startup < 2; startup++) {
+            PlayerMonitorService service = service(directory);
+            service.initialize();
+            assertEquals(1000L, service.findRecordSummary("Steve").orElseThrow().firstSeenAt);
+            assertEquals(2000L, service.playerLastSeenAt("Steve").orElseThrow());
+            service.close();
+        }
+    }
+
+    @Test
     void migrationFailureDoesNotMoveLegacyDirectory() throws Exception {
         Path directory = temporaryDirectory.resolve("playermonitor");
         writeLegacyPlayer(directory, "Broken", false);
