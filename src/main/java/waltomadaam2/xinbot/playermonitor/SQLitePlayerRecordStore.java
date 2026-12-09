@@ -844,10 +844,20 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
         Map<String, Long> replayedIdentityTimes = new HashMap<>();
         try (BufferedReader reader = Files.newBufferedReader(failedEventsPath, StandardCharsets.UTF_8);
              WriterSql sql = new WriterSql(connection);
+             PreparedStatement repairWindow = connection.prepareStatement(
+                     "SELECT started_at FROM migration_state WHERE migration_key = ?");
              PreparedStatement seen = connection.prepareStatement(
                      "SELECT 1 FROM replayed_failed_events WHERE event_id = ? LIMIT 1");
              PreparedStatement markReplayed = connection.prepareStatement(
                      "INSERT INTO replayed_failed_events(event_id, replayed_at) VALUES(?, ?)")) {
+            repairWindow.setString(1, CHAT_FORMAT_REPAIR_KEY);
+            long chatRepairUntil;
+            try (ResultSet window = repairWindow.executeQuery()) {
+                if (!window.next()) {
+                    throw new SQLException("Missing migration state for " + CHAT_FORMAT_REPAIR_KEY);
+                }
+                chatRepairUntil = window.getLong(1);
+            }
             String line;
             long lineNumber = 0L;
             while ((line = reader.readLine()) != null) {
@@ -881,7 +891,7 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
 
                 DatabaseEvent event;
                 try {
-                    event = failedDatabaseEvent(record);
+                    event = failedDatabaseEvent(record, chatRepairUntil);
                 } catch (IOException | RuntimeException error) {
                     malformed++;
                     pending++;
@@ -961,7 +971,7 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
         }
     }
 
-    private DatabaseEvent failedDatabaseEvent(FailedEventRecord record) throws IOException {
+    private DatabaseEvent failedDatabaseEvent(FailedEventRecord record, long chatRepairUntil) throws IOException {
         JsonObject payload;
         try {
             payload = JsonParser.parseString(record.eventJson()).getAsJsonObject();
@@ -971,8 +981,14 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
         DatabaseEvent event = switch (record.operation()) {
             case "login" -> new LoginEvent(requiredString(payload, "playerName"), requiredLong(payload, "timestamp"));
             case "logout" -> new LogoutEvent(requiredString(payload, "playerName"), requiredLong(payload, "timestamp"));
-            case "chat" -> new ChatEvent(requiredString(payload, "playerName"),
-                    requiredString(payload, "message"), requiredLong(payload, "timestamp"));
+            case "chat" -> {
+                long timestamp = requiredLong(payload, "timestamp");
+                String message = requiredString(payload, "message");
+                if (timestamp >= CHAT_FORMAT_REPAIR_FROM && timestamp <= chatRepairUntil) {
+                    message = MinecraftFormatting.strip(message);
+                }
+                yield new ChatEvent(requiredString(payload, "playerName"), message, timestamp);
+            }
             case "stat" -> {
                 String playerName = requiredString(payload, "playerName");
                 if (!payload.has("snapshot") || payload.get("snapshot").isJsonNull()) {

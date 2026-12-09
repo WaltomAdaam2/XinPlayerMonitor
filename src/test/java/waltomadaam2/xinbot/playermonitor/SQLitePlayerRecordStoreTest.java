@@ -581,6 +581,47 @@ class SQLitePlayerRecordStoreTest {
     }
 
     @Test
+    void repairsFailedChatsOnFirstReplayWithinTheOriginalV158Window() throws Exception {
+        Path directory = Files.createDirectories(temporaryDirectory.resolve("playermonitor-chat-replay"));
+        Path failedEvents = directory.resolve("failed-events.jsonl");
+        long from = 1_789_102_800_000L;
+        String firstLine = failedChatLine(from, " §lfirst  chat§r ");
+        Files.writeString(failedEvents, firstLine);
+
+        PlayerMonitorService first = service(directory);
+        first.initialize();
+        assertEquals(" first  chat ", first.recentChats("Colored", 1).get(0).message);
+        first.close();
+
+        long until;
+        try (Connection connection = openRaw(directory.resolve("xinpm.db"))) {
+            until = Long.parseLong(scalar(connection, """
+                    SELECT started_at FROM migration_state
+                    WHERE migration_key = 'chat-formatting-v1.5.8' AND status = 'COMPLETED'
+                    """));
+        }
+        String laterLines = failedChatLine(from - 1, "§cold")
+                + failedChatLine(until, "  §aend§r  ")
+                + failedChatLine(until + 1, "§cfuture");
+        Files.writeString(failedEvents, laterLines, java.nio.file.StandardOpenOption.APPEND);
+        for (int restart = 0; restart < 2; restart++) {
+            PlayerMonitorService reopened = service(directory);
+            reopened.initialize();
+            assertEquals(List.of("§cfuture", "  end  ", " first  chat ", "§cold"),
+                    reopened.recentChats("Colored", 10).stream().map(chat -> chat.message).toList());
+            assertEquals(firstLine + laterLines, Files.readString(failedEvents));
+            reopened.close();
+        }
+    }
+
+    private String failedChatLine(long timestamp, String message) {
+        String eventJson = gson.toJson(java.util.Map.of(
+                "playerName", "Colored", "message", message, "timestamp", timestamp));
+        return gson.toJson(java.util.Map.of("sequence", timestamp, "failedAt", System.currentTimeMillis(),
+                "operation", "chat", "playerName", "Colored", "error", "write failed", "eventJson", eventJson)) + "\n";
+    }
+
+    @Test
     void chatSubmittedAfterTerminalFailureIsDeadLettered() throws Exception {
         Path directory = temporaryDirectory.resolve("playermonitor-terminal-deadletter");
         SQLitePlayerRecordStore store = new SQLitePlayerRecordStore(directory, new MonitorSettings.Database());
