@@ -841,6 +841,7 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
         long alreadyReplayed = 0L;
         long malformed = 0L;
         long pending = 0L;
+        Map<String, Long> replayedIdentityTimes = new HashMap<>();
         try (BufferedReader reader = Files.newBufferedReader(failedEventsPath, StandardCharsets.UTF_8);
              WriterSql sql = new WriterSql(connection);
              PreparedStatement seen = connection.prepareStatement(
@@ -890,11 +891,18 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
 
                 try {
                     connection.setAutoCommit(false);
-                    applyEvent(sql, event);
+                    boolean apply = !(event instanceof IdentityEvent identity)
+                            || shouldReplayIdentity(connection, identity, replayedIdentityTimes);
+                    if (apply) {
+                        applyEvent(sql, event);
+                    }
                     markReplayed.setString(1, eventId);
                     markReplayed.setLong(2, System.currentTimeMillis());
                     markReplayed.executeUpdate();
                     connection.commit();
+                    if (apply && event instanceof IdentityEvent identity) {
+                        replayedIdentityTimes.put(normalize(identity.playerName()), identity.checkedAt());
+                    }
                     rememberCommittedPlayer(event);
                     long committedAt = System.currentTimeMillis();
                     lastCommittedAt.set(committedAt);
@@ -930,6 +938,27 @@ final class SQLitePlayerRecordStore implements PlayerRepository {
             throw SQLiteSchema.toIo("replay failed SQLite events", error);
         }
         return new FailedReplaySummary(total, replayed, alreadyReplayed, malformed, pending);
+    }
+
+    private boolean shouldReplayIdentity(Connection connection, IdentityEvent event, Map<String, Long> replayedTimes)
+            throws SQLException {
+        String name = normalize(event.playerName());
+        // The file orders ties within this replay. A tie with pre-existing data favors the committed identity.
+        if (Objects.equals(replayedTimes.get(name), event.checkedAt())) {
+            return true;
+        }
+        // A partial lookup can advance a provider check or change the UUID without starting the cooldown.
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT 1 FROM players WHERE normalized_name = ?1 AND (
+                    uuid_last_written_at >= ?2 OR uuid_last_checked_at >= ?2 OR uuid_first_recorded_at >= ?2 OR
+                    mojang_checked_at >= ?2 OR third_party_checked_at >= ?2)
+                """)) {
+            statement.setString(1, name);
+            statement.setLong(2, event.checkedAt());
+            try (ResultSet rows = statement.executeQuery()) {
+                return !rows.next();
+            }
+        }
     }
 
     private DatabaseEvent failedDatabaseEvent(FailedEventRecord record) throws IOException {
