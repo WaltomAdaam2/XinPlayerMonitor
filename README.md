@@ -2,7 +2,7 @@
 
 XinPlayerMonitor 是一个用于 XinBot 的玩家数据记录插件。机器人进入 `Game` 状态后，插件会记录玩家登录、登出、公共聊天和 Stat，并将数据持续写入 SQLite。
 
-当前版本：**v1.5.8**
+当前版本：**v1.5.9**
 
 ## 主要功能
 
@@ -31,7 +31,7 @@ XinPlayerMonitor 是一个用于 XinBot 的玩家数据记录插件。机器人�
 
 1. 停止 XinBot。
 2. 备份完整的 `playermonitor/` 目录。
-3. 将 `XinPlayerMonitor-v1.5.8.jar` 放入 XinBot 插件目录并替换旧版本。
+3. 将 `XinPlayerMonitor-v1.5.9.jar` 放入 XinBot 插件目录并替换旧版本。
 4. 启动 XinBot。
 5. 执行 `playermonitor status` 检查数据库、writer、失败事件和备份状态。
 6. 执行 `playermonitor backup now` 创建一份升级后的人工备份。
@@ -51,7 +51,7 @@ xpm
 xpm setting
 ```
 
-### 手动扫描在线玩家 Stat
+### 手动扫描在线玩家 Stat 和 UUID
 
 ```text
 playermonitor scan stat
@@ -60,7 +60,7 @@ playermonitor scan uuid
 
 在 `xpm scan ` 或 `playermonitor scan ` 后按 Tab 可补全 `stat` 和 `uuid`。输入 `s` 或 `u` 可缩小候选范围。
 
-手动扫描只会在机器人处于 `Game` 状态时执行。它不受 `stat-enabled` 和自动扫描冷却限制影响；已有批次运行时会合并、去重并提高尚未完成目标的优先级。
+手动扫描只在机器人处于 `Game` 时执行。`scan stat` 忽略自动 Stat 开关与冷却，会合并到正在运行的 Stat 批次。`scan uuid` 忽略自动 UUID 开关与冷却，执行期间再次发起完整手动 UUID 扫描会被忽略。
 
 ### 数据库健康状态
 
@@ -219,7 +219,7 @@ playermonitor/
 
 玩家名使用 `Locale.ROOT` 小写形式作为内部不区分大小写的 key，同时保留显示名称。
 
-SQLite schema v4 在 `players` 中分别保存服务器、离线、Mojang 和第三方 UUID、身份分类、各外部服务检查时间，以及独立的 `uuid_last_checked_at` / `uuid_last_written_at`。Mojang 与第三方查询各自使用独立的 24 小时缓存；`uuidRecordCooldown` 只控制周期性数据库比较，设为 `0` 不创建循环任务，但服务器 UUID 变化仍会强制刷新。冷却以成功检查时间计算；只有身份值实际变化时才推进写入时间。
+SQLite schema v5 在 `players` 中保存服务器、离线、Mojang 和第三方 UUID、身份分类及各外部服务检查时间。`uuid_first_recorded_at` 记录当前服务器 UUID 首次写入时间。`uuid_last_checked_at` 与 `uuid_last_written_at` 分别表示最近一次成功检查和身份值变更的时间。Mojang 与第三方查询各自使用 24 小时缓存。`uuidRecordCooldown` 为 `0` 时停止周期刷新，服务器 UUID 变化仍会触发检查。
 
 插件公开 `CompletableFuture<PlayerIdentity> resolve(String name)` API。相同玩家名的并发请求共享一次进行中的解析，外部 HTTP 查询限制为最多 4 路并发；在线玩家使用当前 GameProfile UUID，离线玩家回退到 SQLite 中最后记录的服务器 UUID。
 
@@ -366,7 +366,7 @@ mvn clean test package
 生成文件：
 
 ```text
-target/XinPlayerMonitor-v1.5.8.jar
+target/XinPlayerMonitor-v1.5.9.jar
 ```
 
 升级发布前至少验证：
