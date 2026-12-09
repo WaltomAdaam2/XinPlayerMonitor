@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -63,7 +64,7 @@ class PlayerMonitorListenerUuidTest {
 
         assertEquals(1, context.listener.scanAllOnlineUuidPlayers());
         waitUntil(() -> context.resolver.calls.get() == 1
-                && context.listener.scheduledUuidCheckCountForTesting() == 1);
+                && context.listener.scheduledUuidCheckAttemptForTesting(profile.getName()) == 2);
         assertTrue(context.listener.scheduledUuidCheckForcedForTesting(profile.getName()));
         assertTrue(context.listener.manualUuidScanActiveForTesting());
         PlayerMonitorListener.UuidScanStatus retry = context.listener.uuidScanStatus();
@@ -425,6 +426,46 @@ class PlayerMonitorListenerUuidTest {
     }
 
     @Test
+    void automaticRetryInsideOldCooldownClosesPartialUuidBatch() throws Exception {
+        long lastSuccess = 1_000L;
+        AtomicLong now = new AtomicLong(lastSuccess + TimeUnit.HOURS.toMillis(25));
+        TestContext context = context(true, 168, now);
+        String name = "ChangedPartial";
+        GameProfile original = profile(name, "98465ebe-e619-3b1d-8b25-98352b6abbb9");
+        GameProfile changed = profile(name, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        context.service.recordIdentityCheck(name, context.resolver.resolve(name, original.getId(), null), lastSuccess);
+        context.resolver.calls.set(0);
+        context.resolver.thirdPartyUnavailable = true;
+
+        context.listener.onPlayerJoin(new PlayerJoinEvent(changed));
+        waitUntil(() -> context.listener.scheduledUuidCheckAttemptForTesting(name) == 2);
+        StoredPlayerIdentity partial = context.service.playerIdentity(name).orElseThrow();
+        assertEquals(changed.getId().toString(), partial.serverUuid());
+        assertEquals(now.get(), partial.mojangCheckedAt());
+        assertEquals(lastSuccess, partial.uuidLastCheckedAt());
+        assertEquals(1, context.listener.uuidScanStatus().activeCycles());
+        assertFalse(context.listener.scheduledUuidCheckForcedForTesting(name));
+
+        context.listener.runScheduledUuidCheckForTesting(name);
+        String skipped = "UUID record completed for ChangedPartial: total=1, succeeded=0, failed=0, skipped=1";
+        assertAll(
+                () -> assertEquals(0, context.listener.uuidScanStatus().activeCycles()),
+                () -> assertEquals(List.of(skipped), persistedInfo(context.service)));
+        assertEquals(1, context.resolver.calls.get());
+        assertEquals(0, context.listener.uuidScanStatus().queued());
+        assertEquals(1, context.listener.scheduledUuidCheckAttemptForTesting(name));
+
+        context.resolver.thirdPartyUnavailable = false;
+        now.set(lastSuccess + TimeUnit.HOURS.toMillis(168));
+        context.listener.runScheduledUuidCheckForTesting(name);
+        waitUntil(() -> context.listener.uuidScanStatus().activeCycles() == 0);
+        assertEquals(2, context.resolver.calls.get());
+        assertEquals(List.of(skipped,
+                "UUID record completed for ChangedPartial: total=1, succeeded=1, failed=0, skipped=0"),
+                persistedInfo(context.service));
+    }
+
+    @Test
     void repeatedJoinDoesNotCreateDuplicateUuidTasks() throws Exception {
         TestContext context = context(true, 168, 1_000L);
         GameProfile profile = profile("Duplicate", "98465ebe-e619-3b1d-8b25-98352b6abbb9");
@@ -752,6 +793,7 @@ class PlayerMonitorListenerUuidTest {
         private volatile CountDownLatch called = new CountDownLatch(1);
         private volatile CountDownLatch finished = new CountDownLatch(1);
         private volatile CountDownLatch release;
+        private volatile boolean thirdPartyUnavailable;
         private final AtomicInteger failuresRemaining = new AtomicInteger();
 
         @Override
@@ -772,10 +814,12 @@ class PlayerMonitorListenerUuidTest {
                 throw new IOException("test lookup failure");
             }
             String server = serverUuid.toString();
+            boolean successful = !thirdPartyUnavailable;
             IdentityResolution resolution = new IdentityResolution(server,
                     UUID.nameUUIDFromBytes(("OfflinePlayer:" + playerName).getBytes()).toString(),
-                    IdentityResolution.Lookup.found(server), IdentityResolution.Lookup.notFound(),
-                    PlayerIdentityType.PREMIUM, true);
+                    IdentityResolution.Lookup.found(server),
+                    successful ? IdentityResolution.Lookup.notFound() : IdentityResolution.Lookup.error(),
+                    successful ? PlayerIdentityType.PREMIUM : PlayerIdentityType.UNKNOWN, successful);
             finished.countDown();
             return resolution;
         }

@@ -1252,16 +1252,14 @@ final class PlayerMonitorListener implements Listener {
             long lastCheckedAt = previous == null || previous.uuidLastCheckedAt() == null
                     ? 0L : previous.uuidLastCheckedAt();
             long dueAt = lastCheckedAt <= 0L ? now : saturatedAdd(lastCheckedAt, cooldownMillis);
-            if (!force && !serverUuidChanged && cooldownMillis <= 0) {
-                finishUuidCheck(normalized, current, () -> null);
-                return;
-            }
-            if (!force && !serverUuidChanged && now < dueAt) {
-                finishUuidCheck(normalized, current,
-                        () -> {
-                            scheduleUuidCheck(playerName, currentServerUuid, dueAt - now, false);
-                            return null;
-                        });
+            if (!force && !serverUuidChanged && (cooldownMillis <= 0 || now < dueAt)) {
+                finishUuidCheck(normalized, current, () -> {
+                    terminalUuidTargetLocked(current.batch(), playerName, UuidOutcome.SKIPPED);
+                    if (cooldownMillis > 0) {
+                        scheduleUuidCheck(playerName, currentServerUuid, dueAt - now, false);
+                    }
+                    return null;
+                });
                 return;
             }
 
